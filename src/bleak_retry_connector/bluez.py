@@ -298,6 +298,14 @@ async def clear_cache(address: str) -> bool:
             if services_cache.pop(path, None):
                 caches_cleared.append(path)
         _LOGGER.debug("Cleared cache for %s: %s", address, caches_cleared)
+        # bleak types BlueZManager._bus as Optional[MessageBus] and only sets
+        # it while connected, so the manager can exist without a bus.
+        if not manager._bus:
+            _LOGGER.debug(
+                "Not removing %s from BlueZ because the bus is not connected",
+                address,
+            )
+            return bool(caches_cleared)
         async with asyncio_timeout(DISCONNECT_TIMEOUT):
             for device_path in caches_cleared:
                 # Send since we are going to ignore errors
@@ -320,7 +328,9 @@ async def stop_discovery(adapter_name: str) -> None:
 
     :param adapter_name: The adapter name (hciX).
     """
-    if manager := await get_global_bluez_manager_with_timeout():
+    # The manager can exist without a connected bus (BlueZManager._bus is
+    # Optional and only set while connected); treat that like no manager.
+    if (manager := await get_global_bluez_manager_with_timeout()) and manager._bus:
         adapter_path = f"/org/bluez/{adapter_name}"
         await manager._bus.send(
             Message(
