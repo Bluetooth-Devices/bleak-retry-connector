@@ -1,3 +1,4 @@
+import logging
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -745,6 +746,26 @@ async def test_stop_discovery_no_manager(
     assert "Failed to stop discovery" in caplog.text
 
 
+async def test_stop_discovery_manager_without_bus(
+    mock_linux: None, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A manager whose bus is not connected is treated like no manager."""
+
+    class FakeBluezManager:
+        def __init__(self) -> None:
+            """Mock initializer."""
+            self._bus = None
+
+    bleak_retry_connector.bleak_manager.get_global_bluez_manager = AsyncMock(
+        return_value=FakeBluezManager()
+    )
+    bleak_retry_connector.bluez.defs = defs
+    bleak_retry_connector.bluez.Message = MagicMock()
+
+    await stop_discovery("hci0")
+    assert "Failed to stop discovery" in caplog.text
+
+
 async def test_wait_for_disconnect_not_linux(mock_macos):
     """Non-Linux platforms fall back to a plain sleep."""
     device = BLEDevice("AA:BB:CC:DD:EE:FF", "name", {"path": "/org/bluez/hci0/dev_x"})
@@ -1193,6 +1214,45 @@ async def test_clear_cache_no_manager(
 
     assert await clear_cache("FA:23:9D:AA:45:46") is False
     assert "no manager" in caplog.text
+
+
+async def test_clear_cache_manager_without_bus(
+    mock_linux: None,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A manager whose bus is not connected: cache cleared, no RemoveDevice sent."""
+    fake_device = BLEDevice(
+        "FA:23:9D:AA:45:46",
+        "FA:23:9D:AA:45:46",
+        {"path": "/org/bluez/hci0/dev_FA_23_9D_AA_45_46"},
+    )
+    services_cache = {"/org/bluez/hci0/dev_FA_23_9D_AA_45_46": "svc0"}
+
+    class FakeBluezManager:
+        def __init__(self) -> None:
+            self._bus = None
+
+    monkeypatch.setattr(
+        bleak_retry_connector.bluez,
+        "get_device",
+        AsyncMock(return_value=fake_device),
+    )
+    monkeypatch.setattr(
+        bleak_retry_connector.bluez,
+        "_get_services_cache",
+        AsyncMock(return_value=services_cache),
+    )
+    monkeypatch.setattr(
+        bleak_retry_connector.bluez,
+        "get_global_bluez_manager_with_timeout",
+        AsyncMock(return_value=FakeBluezManager()),
+    )
+
+    caplog.set_level(logging.DEBUG)
+    assert await clear_cache("FA:23:9D:AA:45:46") is True
+    assert services_cache == {}
+    assert "bus is not connected" in caplog.text
 
 
 async def test_clear_cache_sends_remove_device(
